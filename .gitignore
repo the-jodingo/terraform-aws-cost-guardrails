@@ -1,0 +1,27 @@
+# Terraform state and providers
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+
+# Local variable files that may hold secrets
+*.tfvars
+!terraform.tfvars.example
+*.auto.tfvars
+
+# Crash logs
+crash.log
+crash.*.log
+
+# Override files
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# CLI configuration
+.terraformrc
+terraform.rc
+
+# OS
+.DS_Store

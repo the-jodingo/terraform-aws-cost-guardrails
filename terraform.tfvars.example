@@ -1,0 +1,12 @@
+aws_region         = "us-east-1"
+project_name       = "cost-guardrails"
+environment        = "prod"
+monthly_budget_usd = 500
+alert_thresholds   = [50, 80, 100]
+notification_emails = [
+  "you@example.com",
+]
+
+tags = {
+  Owner = "platform-team"
+}
