@@ -1,7 +1,5 @@
 # Terraform AWS Cost Guardrails
 
-[![CI](https://github.com/the-jodingo/terraform-aws-cost-guardrails/actions/workflows/terraform.yml/badge.svg)](https://github.com/the-jodingo/terraform-aws-cost-guardrails/actions/workflows/terraform.yml)
-
 Cloud spend is the one bill that grows while nobody is looking. A team ships a
 feature, forgets a volume or an Elastic IP, and finds out at the end of the
 month. This project adds two cheap signals to any AWS account:
@@ -196,7 +194,7 @@ Put these screenshots in `docs/` and link them here:
 - The budget in the AWS Billing console
 - The confirmed SNS subscription
 - The idle-report email from step 8
-- A green CI run in the Actions tab
+- The output of `make check`
 
 ### 11. Tear down
 
@@ -234,17 +232,22 @@ pytest -v tests
 | `log_retention_days` | `number` | `365` | CloudWatch log retention for the report |
 | `tags` | `map(string)` | `{}` | Extra tags on every resource |
 
-## CI
+## Checks before you push
 
-Every push and pull request runs three jobs in GitHub Actions:
+Run every check with one command:
 
-| Job | What it runs |
+```bash
+make check
+```
+
+| Target | What it runs |
 |---|---|
-| Terraform format and validate | `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate` |
-| Checkov static security scan | `checkov -d . --framework terraform` with the reviewed skips in [`.checkov.yaml`](.checkov.yaml) |
-| Lambda unit tests | `flake8` and `pytest` against moto |
+| `make fmt` | `terraform fmt -check -recursive` |
+| `make validate` | `terraform init -backend=false` and `terraform validate` |
+| `make scan` | `checkov -d . --framework terraform` with the reviewed skips in [`.checkov.yaml`](.checkov.yaml) |
+| `make test` | The Lambda unit tests with `pytest` against moto |
 
-None of the jobs need AWS credentials. Each Checkov skip has a written reason
+None of the checks need AWS credentials. Each Checkov skip has a written reason
 in `.checkov.yaml` instead of an inline ignore.
 
 ## Cost
