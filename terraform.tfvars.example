@@ -1,12 +1,20 @@
+# Copy to terraform.tfvars and edit. terraform.tfvars is git-ignored.
+
 aws_region         = "us-east-1"
 project_name       = "cost-guardrails"
-environment        = "prod"
-monthly_budget_usd = 500
+environment        = "personal"
+monthly_budget_usd = 20
 alert_thresholds   = [50, 80, 100]
+
 notification_emails = [
   "you@example.com",
 ]
 
+# Daily idle-resource report
+enable_idle_report = true
+notify_when_empty  = false
+# slack_webhook_url = "https://hooks.slack.com/services/XXX/YYY/ZZZ"
+
 tags = {
-  Owner = "platform-team"
+  Owner = "your-name"
 }

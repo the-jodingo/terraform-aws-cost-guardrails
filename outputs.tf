@@ -12,3 +12,8 @@ output "kms_key_arn" {
   description = "ARN of the KMS key encrypting the alert topic"
   value       = aws_kms_key.alerts.arn
 }
+
+output "idle_report_function_name" {
+  description = "Name of the idle-resource report Lambda (empty when disabled)"
+  value       = one(aws_lambda_function.idle_report[*].function_name)
+}

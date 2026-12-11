@@ -1,132 +1,275 @@
 # Terraform AWS Cost Guardrails
 
-**Problem it solves.** Cloud spend is the one bill that grows while nobody is
-looking. A team ships a feature, forgets a NAT gateway, and finds out at the end
-of the month when finance asks what happened. Without a budget threshold and a
-notification path, there is no signal between "we deployed" and "we overspent".
+[![CI](https://github.com/the-jodingo/terraform-aws-cost-guardrails/actions/workflows/terraform.yml/badge.svg)](https://github.com/the-jodingo/terraform-aws-cost-guardrails/actions/workflows/terraform.yml)
 
-**What this gives you.** A monthly AWS cost budget that publishes to an
-encrypted SNS topic the moment spend crosses 50%, 80% or 100% of the limit, and
-emails whoever you list. It is the cheapest possible guardrail: it provisions no
-compute, and it is usually the first thing an organisation should apply to a new
-AWS account.
+Cloud spend is the one bill that grows while nobody is looking. A team ships a
+feature, forgets a volume or an Elastic IP, and finds out at the end of the
+month. This project adds two cheap signals to any AWS account:
+
+1. **Budget alerts.** A monthly AWS cost budget emails you when spend crosses
+   50%, 80%, and 100% of the limit.
+2. **A daily idle-resource report.** A small Python Lambda lists resources that
+   cost money while doing nothing: unattached EBS volumes, stopped instances,
+   and unassociated Elastic IPs.
+
+Both send to one KMS-encrypted SNS topic. Nothing here deletes or changes your
+resources; it only tells you.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph AWS["Your AWS account"]
+        budget["AWS Budgets<br/>monthly cost budget<br/>50% · 80% · 100%"]
+        sched["EventBridge rule<br/>daily, 13:00 UTC"]
+        lambda["Lambda: idle report<br/>Python 3.13, read-only"]
+        ec2api["EC2 APIs<br/>DescribeVolumes<br/>DescribeInstances<br/>DescribeAddresses"]
+        topic["SNS topic<br/>encrypted with KMS"]
+        kms["KMS key<br/>rotation on"]
+        logs["CloudWatch Logs<br/>365 days, KMS"]
+        alarm["CloudWatch alarm<br/>Lambda Errors > 0"]
+    end
+    email["Email subscribers"]
+    slack["Slack channel<br/>(optional)"]
+
+    budget -- "threshold crossed" --> topic
+    sched -- "invoke" --> lambda
+    lambda -- "list idle resources" --> ec2api
+    lambda -- "publish report" --> topic
+    lambda -. "optional webhook" .-> slack
+    lambda --> logs
+    alarm -- "report failed" --> topic
+    kms -. "encrypts" .- topic
+    kms -. "encrypts" .- logs
+    topic --> email
+```
+
+What happens each day:
+
+```mermaid
+sequenceDiagram
+    participant EB as EventBridge
+    participant L as Lambda
+    participant EC2 as EC2 API
+    participant SNS as SNS topic
+    participant You as Your inbox
+    EB->>L: Scheduled event (13:00 UTC)
+    L->>EC2: Describe volumes, instances, addresses
+    EC2-->>L: Inventory
+    L->>L: Build report (unattached, stopped, unassociated)
+    alt Something idle, or notify_when_empty = true
+        L->>SNS: Publish report
+        SNS->>You: Email
+    else Nothing idle
+        L->>L: Log "Nothing to clean up" and stop
+    end
+```
 
 ## What it creates
 
 | Resource | Purpose |
 |---|---|
 | `aws_budgets_budget.monthly` | Monthly COST budget with a configurable USD limit |
-| `aws_sns_topic.budget_alerts` | KMS-encrypted topic AWS Budgets publishes to |
-| `aws_sns_topic_policy.budget_alerts` | Lets `budgets.amazonaws.com` publish, scoped by `aws:SourceAccount` |
-| `aws_sns_topic_subscription.email` | Email subscribers, one per address in `notification_emails` |
-| `aws_kms_key.alerts` | Customer-managed key with rotation enabled, explicit key policy |
+| `aws_sns_topic.budget_alerts` | KMS-encrypted topic for budget alerts, the daily report, and the failure alarm |
+| `aws_sns_topic_policy.budget_alerts` | Lets AWS Budgets and CloudWatch publish, scoped by `aws:SourceAccount` |
+| `aws_sns_topic_subscription.email` | One email subscription per address in `notification_emails` |
+| `aws_kms_key.alerts` | Customer-managed key with rotation and an explicit key policy |
+| `aws_lambda_function.idle_report` | Python function that builds the idle-resource report |
+| `aws_iam_role.idle_report` | Least-privilege role: three EC2 Describe calls, publish to one topic, write its own logs |
+| `aws_cloudwatch_event_rule.idle_report` | Daily schedule |
+| `aws_cloudwatch_log_group.idle_report` | Function logs, 365-day retention, KMS-encrypted |
+| `aws_cloudwatch_metric_alarm.idle_report_errors` | Notifies the topic if the report fails |
 
-Thresholds are generated from the `alert_thresholds` list, so adding `25` or
-`90` needs no code change.
+Set `enable_idle_report = false` to deploy only the budget alerts.
 
-## Requirements
+## Step-by-step guide
 
-| Tool | Version | Needed for |
+### 1. Get the tools
+
+| Tool | Version | Check with |
 |---|---|---|
-| Terraform | >= 1.5.0 | Everything |
-| AWS credentials | — | `terraform plan` / `apply` with permission to manage Budgets, SNS and KMS |
+| Terraform | 1.5 or newer | `terraform version` |
+| AWS CLI | v2 | `aws --version` |
+| Git | any recent | `git --version` |
+| Python | 3.12 or newer (only for the tests) | `python3 --version` |
 
-There is nothing to install beyond Terraform itself — the configuration uses the
-AWS provider and no external modules.
+### 2. Sign in to AWS
 
-## How to run it
+Use a profile that can manage Budgets, SNS, KMS, Lambda, IAM roles, EventBridge,
+and CloudWatch.
 
 ```bash
-# 1. Enter the project
+aws configure            # or: aws sso login --profile <your-profile>
+aws sts get-caller-identity
+```
+
+The second command must print your account ID. If it fails, fix the sign-in
+before you continue.
+
+### 3. Get the code and set your values
+
+```bash
+git clone https://github.com/the-jodingo/terraform-aws-cost-guardrails.git
 cd terraform-aws-cost-guardrails
-
-# 2. Download the provider
-terraform init
-
-# 3. Create your variable file from the example and edit it
 cp terraform.tfvars.example terraform.tfvars
-#    set monthly_budget_usd, and put your real address in notification_emails
-
-# 4. See what will be created
-terraform plan
-
-# 5. Create it
-terraform apply
 ```
 
-> **Important:** the addresses in `notification_emails` receive an AWS
-> confirmation email. Each one must click "Confirm subscription" before any alert
-> is delivered — until then the topic has a subscriber that is not yet active.
+Open `terraform.tfvars` and set:
 
-### Verify
+- `monthly_budget_usd`: for a personal lab account, start with `20`
+- `notification_emails`: your real email address
+
+`terraform.tfvars` is git-ignored, so your email never goes to GitHub.
+
+### 4. Initialize Terraform
 
 ```bash
-# The budget name and topic ARN
-terraform output
-
-# Confirm the budget exists (requires the AWS CLI)
-aws budgets describe-budgets --account-id "$(aws sts get-caller-identity --query Account --output text)"
+terraform init
 ```
 
-AWS Budgets evaluates cost data on its own schedule, so the first evaluation can
-take up to a day to appear.
+This downloads the AWS and archive providers and writes
+`.terraform.lock.hcl`. Commit that lock file, so every run uses the same
+provider versions:
 
-### Tear down
+```bash
+git add .terraform.lock.hcl && git commit -m "Pin provider versions"
+```
+
+### 5. Review the plan
+
+```bash
+terraform plan -out=tfplan
+```
+
+Read the plan. Expect 14 resources to add (with one email address) and 0 to change or destroy.
+
+### 6. Apply
+
+```bash
+terraform apply tfplan
+terraform output
+```
+
+### 7. Confirm your email subscription
+
+AWS sends a "Subscription Confirmation" email to each address. Click
+**Confirm subscription**. Until you do, no alert reaches you.
+
+### 8. Test the daily report now
+
+Create something idle on purpose: a 1 GiB unattached volume costs less than a
+cent per day.
+
+```bash
+AZ=$(aws ec2 describe-availability-zones --query 'AvailabilityZones[0].ZoneName' --output text)
+VOL=$(aws ec2 create-volume --availability-zone "$AZ" --size 1 --volume-type gp3 \
+      --query VolumeId --output text)
+
+aws lambda invoke \
+  --function-name "$(terraform output -raw idle_report_function_name)" \
+  --payload '{}' response.json
+cat response.json
+```
+
+Expect `"unattached_volumes": 1` and `"notified": true`. Check your inbox for
+"AWS idle resources: 1 found". Then delete the test volume:
+
+```bash
+aws ec2 delete-volume --volume-id "$VOL"
+```
+
+### 9. Check the budget
+
+```bash
+aws budgets describe-budgets \
+  --account-id "$(aws sts get-caller-identity --query Account --output text)" \
+  --query 'Budgets[].{Name:BudgetName,Limit:BudgetLimit.Amount}'
+```
+
+AWS Budgets evaluates cost data on its own schedule, so the first evaluation
+can take up to a day.
+
+### 10. Save proof for your portfolio
+
+Put these screenshots in `docs/` and link them here:
+
+- The budget in the AWS Billing console
+- The confirmed SNS subscription
+- The idle-report email from step 8
+- A green CI run in the Actions tab
+
+### 11. Tear down
 
 ```bash
 terraform destroy
+```
+
+The KMS key enters a 7-day deletion window and is then deleted.
+
+## Run the tests locally
+
+The Lambda has unit tests that run against [moto](https://github.com/getmoto/moto),
+a fake AWS, so they need no account and cost nothing.
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest -v tests
 ```
 
 ## Configuration
 
 | Variable | Type | Default | Description |
 |---|---|---|---|
-| `aws_region` | `string` | `us-east-1` | Region to deploy the guardrails into |
+| `aws_region` | `string` | `us-east-1` | Region to deploy into; the report covers this region |
 | `project_name` | `string` | `cost-guardrails` | Used for naming and tagging |
 | `environment` | `string` | `prod` | Used for naming and tagging |
 | `monthly_budget_usd` | `number` | `500` | Monthly budget limit in USD |
 | `alert_thresholds` | `list(number)` | `[50, 80, 100]` | Percentages that trigger a notification |
 | `notification_emails` | `list(string)` | `[]` | Email addresses to subscribe |
+| `enable_idle_report` | `bool` | `true` | Deploy the daily idle-resource report |
+| `idle_report_schedule` | `string` | `cron(0 13 * * ? *)` | EventBridge schedule, UTC |
+| `notify_when_empty` | `bool` | `false` | Send the report even when nothing is idle |
+| `slack_webhook_url` | `string` (sensitive) | `""` | Optional Slack incoming webhook |
+| `log_retention_days` | `number` | `365` | CloudWatch log retention for the report |
 | `tags` | `map(string)` | `{}` | Extra tags on every resource |
 
-## Testing and CI
+## CI
 
-Every push and pull request runs two jobs:
+Every push and pull request runs three jobs in GitHub Actions:
 
-```bash
-terraform fmt -check -recursive          # formatting gate
-terraform init -backend=false            # no credentials needed
-terraform validate                       # configuration gate
-checkov -d . --framework terraform --compact --quiet   # static security scan
-```
+| Job | What it runs |
+|---|---|
+| Terraform format and validate | `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate` |
+| Checkov static security scan | `checkov -d . --framework terraform` with the reviewed skips in [`.checkov.yaml`](.checkov.yaml) |
+| Lambda unit tests | `flake8` and `pytest` against moto |
 
-The configuration passes Checkov with zero failures. Findings that do not apply
-are listed with a written justification in [`.checkov.yaml`](.checkov.yaml)
-rather than silently ignored.
+None of the jobs need AWS credentials. Each Checkov skip has a written reason
+in `.checkov.yaml` instead of an inline ignore.
 
-You can run exactly the same checks locally — all three commands above work
-without AWS credentials.
+## Cost
 
-## Project structure
+The KMS customer-managed key costs about $1 per month. At one run per day, the
+Lambda, EventBridge, SNS email, and CloudWatch Logs usage are small enough to
+round to cents for a personal account. Check
+[AWS Budgets pricing](https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/)
+for the budget itself.
 
-```
-terraform-aws-cost-guardrails/
-├── versions.tf              # required_version + AWS provider pin
-├── variables.tf             # every input with a description and type
-├── main.tf                  # budget, topic, key, subscriptions
-├── outputs.tf               # budget name, topic ARN, key ARN
-├── terraform.tfvars.example # copy to terraform.tfvars and edit
-├── .checkov.yaml            # reviewed, justified scan skips
-├── .github/workflows/terraform.yml
-└── LICENSE
-```
+## Design notes
 
-## Notes and limitations
-
-- Budget evaluation is **approximately** real time, not instantaneous. It is a
-  guardrail, not a hard cap — AWS Budgets cannot stop spend. For that, add a
-  budget *action* (for example an IAM deny policy) on top.
-- One budget per deployment; run the project once per account you want covered.
+- **Read-only by design.** The Lambda role can call three EC2 `Describe` APIs
+  and publish to one topic. It cannot stop, delete, or tag anything.
+- **Service principals are scoped.** Budgets and CloudWatch may publish only
+  when `aws:SourceAccount` is this account, which blocks confused-deputy use
+  from other accounts.
+- **The key policy names each service.** An encrypted SNS topic or log group
+  fails silently if the service that writes to it cannot use the key, so the
+  policy grants Budgets, CloudWatch alarms, and CloudWatch Logs exactly the
+  KMS actions they need.
+- **A guardrail, not a hard cap.** AWS Budgets cannot stop spend. To enforce a
+  limit, add a budget action, for example an IAM deny policy.
+- **One region per deployment.** The report covers the region you deploy to.
+  Deploy once per region you use.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Terraform state and providers
+# (commit .terraform.lock.hcl so every run uses the same provider versions)
 .terraform/
-.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 
@@ -25,3 +25,9 @@ terraform.rc
 
 # OS
 .DS_Store
+
+# Lambda build output and Python caches
+build/
+__pycache__/
+.pytest_cache/
+.venv/

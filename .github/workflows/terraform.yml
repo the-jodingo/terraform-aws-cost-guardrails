@@ -1,19 +1,19 @@
-name: Terraform
+name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
-    branches: [main]
+    branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   validate:
-    name: Format and validate
+    name: Terraform format and validate
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
 
@@ -32,9 +32,8 @@ jobs:
           terraform validate
 
   security:
-    name: Static security scan
+    name: Checkov static security scan
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
 
@@ -46,4 +45,24 @@ jobs:
         run: pip install checkov
 
       - name: Run Checkov
-        run: checkov -d . --framework terraform --compact --quiet
+        run: checkov -d . --framework terraform --config-file .checkov.yaml --compact --quiet
+
+  lambda:
+    name: Lambda unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install test dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: flake8 --max-line-length=110 lambda tests
+
+      - name: Test
+        run: pytest -v tests

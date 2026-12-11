@@ -39,3 +39,43 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+# ---------------------------------------------------------------------------
+# Idle-resource report
+# ---------------------------------------------------------------------------
+
+variable "enable_idle_report" {
+  description = "Deploy the daily idle-resource report Lambda"
+  type        = bool
+  default     = true
+}
+
+variable "idle_report_schedule" {
+  description = "EventBridge schedule for the report (UTC). The default runs at 13:00 UTC, 7:00 AM US Central."
+  type        = string
+  default     = "cron(0 13 * * ? *)"
+}
+
+variable "notify_when_empty" {
+  description = "Send the report even when nothing idle is found"
+  type        = bool
+  default     = false
+}
+
+variable "slack_webhook_url" {
+  description = "Optional Slack incoming-webhook URL. Leave empty to send the report by email only."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.slack_webhook_url == "" || startswith(var.slack_webhook_url, "https://hooks.slack.com/")
+    error_message = "slack_webhook_url must be empty or start with https://hooks.slack.com/."
+  }
+}
+
+variable "log_retention_days" {
+  description = "Days to keep the report's CloudWatch logs"
+  type        = number
+  default     = 365
+}

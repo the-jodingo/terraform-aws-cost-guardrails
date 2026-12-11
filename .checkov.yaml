@@ -16,3 +16,16 @@ skip-check:
   # KMS key policies require Resource "*" because the policy is attached to the key itself.
   # This is how KMS works, not an oversight.
   - CKV_AWS_356
+
+  # The idle-report Lambda only calls public AWS APIs (EC2 Describe*, SNS). Putting it in a
+  # VPC would need a NAT gateway or interface endpoints, which cost more per month than the
+  # whole guardrail and add no protection for read-only API calls.
+  - CKV_AWS_117
+
+  # Failures are caught by a CloudWatch alarm on the function's Errors metric that notifies the
+  # same SNS topic. A dead-letter queue would add a second place to watch for the same signal.
+  - CKV_AWS_116
+
+  # Code signing needs an AWS Signer profile and a signing step in CI. For a single-file,
+  # read-only function deployed from this repository, review in pull requests is the control.
+  - CKV_AWS_272
