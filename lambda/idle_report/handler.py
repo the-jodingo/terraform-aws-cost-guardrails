@@ -106,7 +106,8 @@ def post_to_slack(webhook_url, text):
     request = urllib.request.Request(
         webhook_url, data=body, headers={"Content-Type": "application/json"}, method="POST"
     )
-    with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310 - URL prefix checked above
+    # nosec B310: the URL prefix is checked above.
+    with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
         return response.status
 
 
@@ -125,14 +126,22 @@ def lambda_handler(event, context):
     logger.info(report)
 
     sent = False
+    slack_sent = False
     if total > 0 or notify_when_empty:
         subject = f"AWS idle resources: {total} found in {region}"[:SNS_SUBJECT_LIMIT]
         boto3.client("sns", region_name=region).publish(
             TopicArn=topic_arn, Subject=subject, Message=report
         )
-        if webhook_url:
-            post_to_slack(webhook_url, report)
         sent = True
+        if webhook_url:
+            # The email has already gone out. If Slack fails, log it and finish:
+            # raising here would make Lambda retry the whole run and send the
+            # same email again.
+            try:
+                post_to_slack(webhook_url, report)
+                slack_sent = True
+            except Exception:  # noqa: BLE001 - any Slack failure is non-fatal
+                logger.exception("Slack delivery failed; the SNS report was sent")
 
     return {
         "total": total,
@@ -140,4 +149,5 @@ def lambda_handler(event, context):
         "stopped_instances": len(instances),
         "unassociated_eips": len(eips),
         "notified": sent,
+        "slack_notified": slack_sent,
     }

@@ -20,18 +20,38 @@ variable "monthly_budget_usd" {
   description = "Monthly cost budget in US dollars that triggers the alerts"
   type        = number
   default     = 500
+
+  validation {
+    condition     = var.monthly_budget_usd > 0
+    error_message = "monthly_budget_usd must be greater than 0."
+  }
 }
 
 variable "alert_thresholds" {
   description = "Budget consumption percentages that trigger a notification"
   type        = list(number)
   default     = [50, 80, 100]
+
+  validation {
+    condition     = length(var.alert_thresholds) > 0 && alltrue([for t in var.alert_thresholds : t > 0 && t <= 1000])
+    error_message = "alert_thresholds needs at least one value, each between 1 and 1000 (percent of the budget)."
+  }
+
+  validation {
+    condition     = length(var.alert_thresholds) == length(distinct(var.alert_thresholds))
+    error_message = "alert_thresholds must not repeat a value."
+  }
 }
 
 variable "notification_emails" {
   description = "Email addresses subscribed to the budget alerts topic"
   type        = list(string)
   default     = []
+
+  validation {
+    condition     = alltrue([for e in var.notification_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))])
+    error_message = "Each notification_emails entry must be an email address."
+  }
 }
 
 variable "tags" {
@@ -78,4 +98,20 @@ variable "log_retention_days" {
   description = "Days to keep the report's CloudWatch logs"
   type        = number
   default     = 365
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.log_retention_days)
+    error_message = "log_retention_days must be a value CloudWatch Logs accepts, for example 30, 90, or 365."
+  }
+}
+
+variable "idle_report_reserved_concurrency" {
+  description = "Reserved concurrency for the report Lambda. -1 leaves it unreserved. New AWS accounts often have a concurrency quota of 10, and AWS refuses any reservation that leaves fewer than 10 unreserved, so set 1 only if your quota is higher."
+  type        = number
+  default     = -1
+
+  validation {
+    condition     = var.idle_report_reserved_concurrency == -1 || var.idle_report_reserved_concurrency >= 1
+    error_message = "idle_report_reserved_concurrency must be -1 (unreserved) or at least 1."
+  }
 }

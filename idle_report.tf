@@ -137,8 +137,9 @@ resource "aws_lambda_function" "idle_report" {
   timeout          = 60
   memory_size      = 128
 
-  # Only one report at a time; a second run would only duplicate the email.
-  reserved_concurrent_executions = 1
+  # -1 by default: reserving even 1 fails on accounts whose concurrency quota
+  # is 10. Runs are daily, so overlap is not a practical concern.
+  reserved_concurrent_executions = var.idle_report_reserved_concurrency
 
   # Encrypts the environment variables, which can hold the Slack webhook URL.
   kms_key_arn = aws_kms_key.alerts.arn

@@ -125,13 +125,9 @@ Open `terraform.tfvars` and set:
 terraform init
 ```
 
-This downloads the AWS and archive providers and writes
-`.terraform.lock.hcl`. Commit that lock file, so every run uses the same
-provider versions:
-
-```bash
-git add .terraform.lock.hcl && git commit -m "Pin provider versions"
-```
+This downloads the AWS and archive providers. The repository already has a
+`.terraform.lock.hcl` (with hashes for Linux and macOS), so every run uses the same
+provider versions.
 
 ### 5. Review the plan
 
@@ -229,7 +225,8 @@ pytest -v tests
 | `idle_report_schedule` | `string` | `cron(0 13 * * ? *)` | EventBridge schedule, UTC |
 | `notify_when_empty` | `bool` | `false` | Send the report even when nothing is idle |
 | `slack_webhook_url` | `string` (sensitive) | `""` | Optional Slack incoming webhook |
-| `log_retention_days` | `number` | `365` | CloudWatch log retention for the report |
+| `log_retention_days` | `number` | `365` | CloudWatch log retention for the report; must be a value CloudWatch accepts |
+| `idle_report_reserved_concurrency` | `number` | `-1` | `-1` leaves the Lambda unreserved; see the design notes |
 | `tags` | `map(string)` | `{}` | Extra tags on every resource |
 
 ## Checks before you push
@@ -245,6 +242,7 @@ make check
 | `make fmt` | `terraform fmt -check -recursive` |
 | `make validate` | `terraform init -backend=false` and `terraform validate` |
 | `make scan` | `checkov -d . --framework terraform` with the reviewed skips in [`.checkov.yaml`](.checkov.yaml) |
+| `make lint` | `flake8` on the Lambda and tests, settings in [`.flake8`](.flake8) |
 | `make test` | The Lambda unit tests with `pytest` against moto |
 
 None of the checks need AWS credentials. Each Checkov skip has a written reason
@@ -271,6 +269,16 @@ for the budget itself.
   KMS actions they need.
 - **A guardrail, not a hard cap.** AWS Budgets cannot stop spend. To enforce a
   limit, add a budget action, for example an IAM deny policy.
+- **Slack is best effort.** The report goes to SNS first. If the Slack webhook
+  then fails, the error is logged and the run still succeeds, because a failed run
+  is retried by Lambda and would send the same email again.
+- **No reserved concurrency by default.** New AWS accounts often have a Lambda
+  concurrency quota of 10, and AWS rejects any reservation that leaves fewer than
+  10 unreserved. Set `idle_report_reserved_concurrency = 1` only if your quota is
+  higher.
+- **Inputs are validated.** A zero budget, repeated thresholds, a malformed
+  email address, or a log retention CloudWatch does not support fails at
+  `terraform plan`, not halfway through an apply.
 - **One region per deployment.** The report covers the region you deploy to.
   Deploy once per region you use.
 

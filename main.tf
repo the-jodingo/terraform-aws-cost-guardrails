@@ -224,4 +224,6 @@ resource "aws_budgets_budget" "monthly" {
       subscriber_sns_topic_arns = [aws_sns_topic.budget_alerts.arn]
     }
   }
+
+  tags = merge(local.common_tags, { Name = "${local.name_prefix}-monthly-cost" })
 }

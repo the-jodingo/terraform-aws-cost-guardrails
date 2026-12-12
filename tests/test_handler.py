@@ -117,3 +117,23 @@ def test_report_text_lists_items():
     assert total == 2
     assert "vol-1" in text
     assert "203.0.113.10" in text
+
+
+@mock_aws
+def test_slack_failure_does_not_fail_the_run(monkeypatch):
+    """A Slack outage must not raise, or Lambda's async retries resend the email."""
+    topic_arn, sqs, queue_url = _topic_with_queue()
+    monkeypatch.setenv("TOPIC_ARN", topic_arn)
+    monkeypatch.setenv("NOTIFY_WHEN_EMPTY", "true")
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.com/services/T/B/X")
+
+    def broken_slack(url, text):
+        raise OSError("Slack is down")
+
+    monkeypatch.setattr(handler, "post_to_slack", broken_slack)
+
+    result = handler.lambda_handler({}, None)
+
+    assert result["notified"] is True
+    assert result["slack_notified"] is False
+    assert len(_messages(sqs, queue_url)) == 1
