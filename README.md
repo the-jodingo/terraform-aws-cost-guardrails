@@ -13,57 +13,9 @@ month. This project adds two cheap signals to any AWS account:
 Both send to one KMS-encrypted SNS topic. Nothing here deletes or changes your
 resources; it only tells you.
 
-![Animated architecture diagram: AWS Cost Guardrails](docs/images/architecture.svg)
-
 ## Architecture
 
-```mermaid
-flowchart LR
-    subgraph AWS["Your AWS account"]
-        budget["AWS Budgets<br/>monthly cost budget<br/>50% · 80% · 100%"]
-        sched["EventBridge rule<br/>daily, 13:00 UTC"]
-        lambda["Lambda: idle report<br/>Python 3.13, read-only"]
-        ec2api["EC2 APIs<br/>DescribeVolumes<br/>DescribeInstances<br/>DescribeAddresses"]
-        topic["SNS topic<br/>encrypted with KMS"]
-        kms["KMS key<br/>rotation on"]
-        logs["CloudWatch Logs<br/>365 days, KMS"]
-        alarm["CloudWatch alarm<br/>Lambda Errors > 0"]
-    end
-    email["Email subscribers"]
-    slack["Slack channel<br/>(optional)"]
-
-    budget -- "threshold crossed" --> topic
-    sched -- "invoke" --> lambda
-    lambda -- "list idle resources" --> ec2api
-    lambda -- "publish report" --> topic
-    lambda -. "optional webhook" .-> slack
-    lambda --> logs
-    alarm -- "report failed" --> topic
-    kms -. "encrypts" .- topic
-    kms -. "encrypts" .- logs
-    topic --> email
-```
-
-What happens each day:
-
-```mermaid
-sequenceDiagram
-    participant EB as EventBridge
-    participant L as Lambda
-    participant EC2 as EC2 API
-    participant SNS as SNS topic
-    participant You as Your inbox
-    EB->>L: Scheduled event (13:00 UTC)
-    L->>EC2: Describe volumes, instances, addresses
-    EC2-->>L: Inventory
-    L->>L: Build report (unattached, stopped, unassociated)
-    alt Something idle, or notify_when_empty = true
-        L->>SNS: Publish report
-        SNS->>You: Email
-    else Nothing idle
-        L->>L: Log "Nothing to clean up" and stop
-    end
-```
+![Animated architecture diagram: AWS Cost Guardrails](docs/images/architecture.svg)
 
 ## What it creates
 
