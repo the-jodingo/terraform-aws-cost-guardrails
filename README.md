@@ -13,6 +13,8 @@ month. This project adds two cheap signals to any AWS account:
 Both send to one KMS-encrypted SNS topic. Nothing here deletes or changes your
 resources; it only tells you.
 
+![Animated architecture diagram: AWS Cost Guardrails](docs/images/architecture.svg)
+
 ## Architecture
 
 ```mermaid
